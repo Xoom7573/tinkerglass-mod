@@ -19,6 +19,7 @@ typedef struct {
     int flywheel;       /* line and field flywheel (fm_cvbs_demod's flywheel) */
     int hold_lost;      /* lines with nothing of the picture left show the frame before's (field_calm) */
     int cp_offload;     /* four antennas: run MRC on Sparrow2 CP core (IQP_F_CP_OFFLOAD) */
+    int tone;           /* tone: CVBS_TONE_*, what is shown as black and as white */
     /* sharpen: while it is off all three are 0, which is the picture without any of it */
     int sharpen;        /* sharpen_strength: % more contrast at 3 MHz (field_sharpen) */
     int sharpen_core;   /* sharpen_noise: smaller differences stay */

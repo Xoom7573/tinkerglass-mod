@@ -55,6 +55,7 @@ typedef struct {
 } calm_t;
 void field_calm(calm_t *m, field_t *f, int line0, int line1);
 extern int g_calm;                      /* 0: no mixing with the frame before (the setting temporal_filter) */
+extern int g_tone;                      /* the decoder's CVBS_TONE_* (the setting tone): the same step or text has other values */
 extern int g_hold_lost;                 /* the setting hold_lost_lines */
 
 /* Lines [line0, line1) with their edges made steeper, across only: each pixel moves away from the mean of the two that lie

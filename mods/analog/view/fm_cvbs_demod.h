@@ -42,6 +42,9 @@ extern "C" {
 #define CVBS_COMB_K     3
 #define CVBS_CHROMA_MAX 304
 
+/* Config.tone: as ever, black at the blanking level, and that with less contrast */
+enum { CVBS_TONE_STANDARD = 0, CVBS_TONE_NATURAL = 1, CVBS_TONE_SOFT = 2, CVBS_TONES = 3 };
+
 typedef enum {
     CVBS_STD_AUTO = 0,
     CVBS_STD_NTSC = 1,   /* 525i / 59.94 Hz, 15734.26 Hz H-rate, 3.579545 MHz chroma */
@@ -59,6 +62,7 @@ typedef struct {
     int      invert_fm;        /* 0 = standard FPV (sync = lower freq), 1 = inverted */
     int      despike;          /* click filter of the phase8 path: CVBS_CLICK_* (default CVBS_CLICK_SPIKES) */
     int      steady_black;     /* 1 = each line takes the smoothed blanking level instead of its own back porch's */
+    int      tone;             /* CVBS_TONE_*: the levels shown as black and as white */
     int      flywheel;         /* 1 = line and field flywheel (pulses only where predicted; default), 0 = any pulse */
     cvbs_std_t force_std;      /* CVBS_STD_AUTO, NTSC, or PAL */
 

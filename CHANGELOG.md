@@ -8,6 +8,8 @@ Newest first.
 
 ### Added
 
+- Analog: picture tone. `Natural` shows the shadows that NTSC's black level cut off, `Soft` also has less
+  contrast and keeps a bright sky. `Standard`, the default, is the picture as before.
 - Analog: sharpening, off by default, with its strength, a limit below which grain is left alone, and a
   sharper scaler filter.
 
