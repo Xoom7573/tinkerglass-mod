@@ -55,6 +55,7 @@ typedef struct {
 } calm_t;
 void field_calm(calm_t *m, field_t *f, int line0, int line1);
 extern int g_calm;                      /* 0: no mixing with the frame before (the setting temporal_filter) */
+extern int g_tone;                      /* the decoder's CVBS_TONE_* (the setting tone): the same step or text has other values */
 extern int g_hold_lost;                 /* the setting hold_lost_lines */
 
 /* The flight controller's OSD chip draws its text one line higher in every lower field, although the

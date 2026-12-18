@@ -119,6 +119,10 @@ int main(void) {
     s = from("hud_side=Left\nhud_vpos=Top\n");
     CHECK(s.hud_side == 1 && s.hud_vpos == 2);
 
+    CHECK(from("").tone == CVBS_TONE_STANDARD && from("tone=x\n").tone == CVBS_TONE_STANDARD);
+    CHECK(from("tone=Natural\n").tone == CVBS_TONE_NATURAL && from("tone=Soft\n").tone == CVBS_TONE_SOFT);
+    CHECK(from("tone=Soft\ntone=Standard\n").tone == CVBS_TONE_STANDARD);
+
     if (fails) return 1;
     puts("settings: ok");
     return 0;
