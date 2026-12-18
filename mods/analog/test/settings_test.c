@@ -119,6 +119,22 @@ int main(void) {
     s = from("hud_side=Left\nhud_vpos=Top\n");
     CHECK(s.hud_side == 1 && s.hud_vpos == 2);
 
+    /* sharpening: nothing of it unless the switch is on, whatever its three settings say; out of range is held within */
+    s = from("sharpen_strength=80\nsharpen_noise=20\nsharpen_scaler=Sharpest\n");
+    CHECK(s.sharpen == 0 && s.sharpen_core == 0 && s.sharpen_scaler == 0);
+    s = from("sharpen=1\n");
+    CHECK(s.sharpen == 50 && s.sharpen_core == 12 && s.sharpen_scaler == 0);
+    s = from("sharpen_strength=80\nsharpen_noise=20\nsharpen_scaler=Sharpest\nsharpen=1\n");
+    CHECK(s.sharpen == 80 && s.sharpen_core == 20 && s.sharpen_scaler == 2);
+    s = from("sharpen=1\nsharpen_strength=900\nsharpen_noise=-4\nsharpen_scaler=Sharper\n");
+    CHECK(s.sharpen == 100 && s.sharpen_core == 0 && s.sharpen_scaler == 1);
+    s = from("sharpen=1\nsharpen_strength=5x\nsharpen_noise=\nsharpen_scaler=x\n");
+    CHECK(s.sharpen == 50 && s.sharpen_core == 12 && s.sharpen_scaler == 0);
+    s = from("sharpen=x\n");
+    CHECK(s.sharpen == 0);
+    s = from("");
+    CHECK(s.sharpen == 0 && s.sharpen_core == 0 && s.sharpen_scaler == 0);
+
     if (fails) return 1;
     puts("settings: ok");
     return 0;

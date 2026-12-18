@@ -4,6 +4,13 @@ What each tinkerglass release changes, and what it adds to the mod SDK and the c
 mod can require them in its manifest's `sdk` and `requires` ([docs/mods.md](docs/mods.md)).
 Newest first.
 
+## Unreleased
+
+### Added
+
+- Analog: sharpening, off by default, with its strength, a limit below which grain is left alone, and a
+  sharper scaler filter.
+
 ## 0.4.0 - 2026-12-14
 
 ### Added

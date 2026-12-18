@@ -177,6 +177,13 @@ static void clock_keep(void) {
 static int g_follow;
 static int g_width = PIC_W, g_height = PIC_H;      /* the picture's, set before the HUD starts */
 
+/* The settings' sharpening for the scaler's thread, in one atomic word: the three of one reading belong together */
+static uint32_t g_sharp;
+static void sharp_apply(const analog_settings_t *s) {
+    const uint32_t gain = (uint32_t)(s->sharpen * 256 / 100);
+    __atomic_store_n(&g_sharp, gain | (uint32_t)s->sharpen_core << 16 | (uint32_t)s->sharpen_scaler << 24, __ATOMIC_RELAXED);
+}
+
 static const char *shape_name(int shape) {
     return shape == PIC_SHAPE_169 ? "16:9" : shape == PIC_SHAPE_2X ? "Native 2x" : "4:3";
 }
@@ -203,6 +210,8 @@ static void *scaler(void *arg) {
         if (quit) return NULL;
 
         field_t *f = &P.f[i];
+        const uint32_t sharp = __atomic_load_n(&g_sharp, __ATOMIC_RELAXED);
+        picture_sharpness(&s, (int)(sharp >> 24));
         picture_begin(&s, f);
         screen_buf_t *b = NULL;
         int lines = 0, rows = 0, state;
@@ -229,6 +238,7 @@ static void *scaler(void *arg) {
                 for (int l = lines; l < have || (state == SHOW && rows < g_height);) {
                     const int e = l + 8 < have ? l + 8 : have;
                     field_calm(&calm, f, l, e);
+                    field_sharpen(f, l, e, (int)(sharp & 0xffffu), (int)(sharp >> 16 & 255u));
                     picture_across(&s, f, l, e);
                     l = e;
                     const int r = state == SHOW && l >= have ? g_height : picture_ready(&s, f, rows, l);
@@ -852,6 +862,7 @@ int main(int argc, char **argv) {
     picture_init(g_width, g_height);
     fm_cvbs_init(&D, RADIO_RATE, 1);
     settings_apply(&set, &D.despike, &D.steady_black, &g_calm, &g_lowpass, &D.flywheel, &g_hold_lost);
+    sharp_apply(&set);
     if (screen_open(g_width, g_height, still_wanted) < 0) goto out;
     show_black();
     int h, v;
@@ -926,6 +937,7 @@ int main(int argc, char **argv) {
                 set = g_set_next;
                 __atomic_store_n(&g_set_read, 0, __ATOMIC_RELEASE);
                 settings_apply(&set, &D.despike, &D.steady_black, &g_calm, &g_lowpass, &D.flywheel, &g_hold_lost);
+                sharp_apply(&set);
             }
             later_call(LATER_READ, settings_fetch);
             if (!file && !fixed_flags && set.wide != wide) { flight_log("bandwidth set to %s MHz: the picture starts again", set.wide ? "20" : "10"); rc = VIEW_RESTART; break; }
