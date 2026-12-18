@@ -5,6 +5,8 @@
 #include <stdlib.h>
 #include <time.h>
 
+#define SHARPEN_SUM 0x350db267u
+
 static int fails;
 #define CHECK(c, ...) do { if (!(c)) { fails++; printf("FAIL %s: ", #c); printf(__VA_ARGS__); puts(""); } } while (0)
 
@@ -179,10 +181,75 @@ static void pictures(int w, int h_out, uint32_t want_sum) {
     fprintf(stderr, "%dx%d: %.2f ms per field\n", width, height, ((b.tv_sec - a.tv_sec) * 1e3 + (b.tv_nsec - a.tv_nsec) / 1e6) / 50);
 }
 
+static double contrast(const uint8_t *p, double mhz) {
+    const double w = 2 * 3.14159265358979 * mhz * 52.4 / FIELD_W;
+    double a = 0, b = 0;
+    for (int x = 8; x < FIELD_W - 8; x++) { a += (p[x] - 126) * sin(w * x); b += (p[x] - 126) * cos(w * x); }
+    return 2 * hypot(a, b) / (FIELD_W - 16);
+}
+static void stripes(double mhz, double amp) {
+    f.h = 240;
+    for (int l = 0; l < 240; l++) for (int x = 0; x < FIELD_W; x++) f.y[l][x] = (uint8_t)lround(126 + amp * sin(2 * 3.14159265358979 * mhz * 52.4 / FIELD_W * x));
+}
+
+static void sharpening(void) {
+    static field_t was;
+    stripes(3, 40);
+    was = f;
+    field_sharpen(&f, 0, 240, 0, 0);
+    CHECK(!memcmp(&was, &f, sizeof f), "a gain of 0 changes the picture");
+    field_sharpen(&f, 10, 20, 128, 12);
+    CHECK(!memcmp(was.y, f.y, 10 * FIELD_W) && !memcmp(was.y[20], f.y[20], 220 * FIELD_W) && memcmp(was.y[10], f.y[10], FIELD_W), "other lines than asked for");
+    CHECK(!memcmp(was.c, f.c, sizeof f.c), "the colours change");
+
+    static const struct { double mhz; int gain; double from, to; } g[] = { { 0.25, 256, 0.98, 1.05 }, { 1, 128, 1.05, 1.15 }, { 3, 128, 1.45, 1.55 }, { 3, 256, 1.9, 2.05 } };
+    for (unsigned i = 0; i < sizeof g / sizeof *g; i++) {
+        stripes(g[i].mhz, 40);
+        const double before = contrast(f.y[7], g[i].mhz);
+        field_sharpen(&f, 0, 240, g[i].gain, 0);
+        const double is = contrast(f.y[7], g[i].mhz) / before;
+        CHECK(is > g[i].from && is < g[i].to, "%.2f MHz, gain %d: %.2f", g[i].mhz, g[i].gain, is);
+    }
+
+    for (int x = 0; x < FIELD_W; x++) f.y[0][x] = x < 320 ? 120 : 126;         /* 6 up: less than the core */
+    was = f;
+    field_sharpen(&f, 0, 1, 256, 12);
+    CHECK(!memcmp(was.y[0], f.y[0], FIELD_W), "grain is sharpened");
+    for (int x = 0; x < FIELD_W; x++) f.y[0][x] = x & 4 ? 235 : 16;
+    field_sharpen(&f, 0, 1, 1023, 0);
+    int bad = 0;
+    for (int x = 0; x < FIELD_W; x++) bad += f.y[0][x] != (x & 4 ? 235 : 16);
+    CHECK(!bad, "%d pixels outside video range", bad);
+
+    unsigned seed = 1;
+    uint32_t sum = 2166136261u;
+    static const int set[][2] = { { 26, 0 }, { 128, 12 }, { 256, 40 }, { 1023, 0 } };
+    for (unsigned i = 0; i < sizeof set / sizeof *set; i++) {
+        for (int l = 0; l < 240; l++) for (int x = 0; x < FIELD_W; x++) { seed = seed * 1103515245u + 12345u; f.y[l][x] = (uint8_t)(16 + (seed >> 16) % 220); }
+        field_sharpen(&f, 0, 240, set[i][0], set[i][1]);
+        for (int l = 0; l < 240; l++) for (int x = 0; x < FIELD_W; x++) sum = (sum ^ f.y[l][x]) * 16777619u;
+    }
+    CHECK(sum == SHARPEN_SUM, "sharpened noise: checksum %08x, not %08x", sum, SHARPEN_SUM);
+}
+
 int main(void) {
     pictures(PIC_W, PIC_H, 0xfab9dd1du);
     pictures(PIC_WIDE, PIC_H, 0xdc6c90a7u);
     pictures(PIC_2X_W, PIC_2X_H, 0x17661987u);
+
+    /* The sharper filters, switched to while running, and back to the same picture as before */
+    static const struct { int choice; uint32_t sum[3]; } scalers[] = {
+        { 1, { 0x1aac8e4du, 0xe9b84550u, 0xfe6e72ddu } },
+        { 2, { 0xb41c043cu, 0x0be56242u, 0x6d38e897u } },
+        { 0, { 0xfab9dd1du, 0xdc6c90a7u, 0x17661987u } } };
+    for (unsigned i = 0; i < sizeof scalers / sizeof *scalers; i++) {
+        picture_sharpness(&s, scalers[i].choice);
+        CHECK(!s.taps_h, "the rows keep the old filter");
+        pictures(PIC_W, PIC_H, scalers[i].sum[0]);
+        pictures(PIC_WIDE, PIC_H, scalers[i].sum[1]);
+        pictures(PIC_2X_W, PIC_2X_H, scalers[i].sum[2]);
+    }
+    sharpening();
 
     /* Field order */
     parity_t p = { 0 };

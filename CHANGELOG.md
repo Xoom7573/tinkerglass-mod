@@ -6,6 +6,11 @@ Newest first.
 
 ## Unreleased
 
+### Added
+
+- Analog: sharpening, off by default, with its strength, a limit below which grain is left alone, and a
+  sharper scaler filter.
+
 ### Fixed
 
 - `tg_ui_open`, `tg_ui_open_popup` and `tg_ui_open_popup_at` load the shared palette when they open,

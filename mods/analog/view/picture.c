@@ -6,13 +6,19 @@
 #include <arm_neon.h>
 #endif
 
-/* Cubic interpolation (Catmull-Rom) with weights in 1/128. The two outer taps are never positive:
+/* Cubic interpolation (Keys) with weights in 1/128. The two outer taps are never positive:
  * stored as magnitudes and subtracted with saturation, everything stays in 16 bits. */
 typedef struct { uint8_t w[4]; } taps_t;
 
+/* The setting sharpen_scaler: how much the outer taps take away. 0.5 is Catmull-Rom. Across, 4 MHz keeps 85, 90 and
+ * 95 % of its contrast (calculated). Above 1 the inner taps turn negative, which taps_t cannot hold. */
+static const double CUBIC_A[] = { 0.5, 0.75, 1.0 };
+static int g_cubic;
+
 static taps_t cubic(double t) {
-    double w[4] = { 0.5 * t * (1 - t) * (1 - t), 1 - 2.5 * t * t + 1.5 * t * t * t,
-                    0.5 * t * (1 + 4 * t - 3 * t * t), 0.5 * t * t * (1 - t) };
+    const double a = CUBIC_A[g_cubic], u = 1 - t;
+    double w[4] = { a * t * u * u, (2 - a) * t * t * t - (3 - a) * t * t + 1,
+                    (2 - a) * u * u * u - (3 - a) * u * u + 1, a * t * t * u };
     taps_t k;
     for (int i = 0; i < 4; i++) k.w[i] = (uint8_t)lround(w[i] * 128);
     int sum = k.w[1] + k.w[2] - k.w[0] - k.w[3];        /* flat areas must stay exact */
@@ -60,13 +66,24 @@ _Static_assert(PIC_WIDE == 3 * FIELD_W && FIELD_W / 2 % 16 == 0, "across3");
 _Static_assert(PIC_2X_W == 2 * FIELD_W && FIELD_W / 2 % 16 == 0, "across2");
 static taps_t g_third[2];               /* a third before the pixel, a third after it */
 
-void picture_init(int width, int height) {
-    g_width = width;
-    g_height = height;
+static void build_across(void) {
     g_third[0] = cubic(2 / 3.0);
     g_third[1] = cubic(1 / 3.0);
     build_groups(&g_luma, PIC_W, FIELD_W);
     build_groups(&g_chroma, PIC_W / 2, FIELD_W / 2);
+}
+
+void picture_init(int width, int height) {
+    g_width = width;
+    g_height = height;
+    build_across();
+}
+
+void picture_sharpness(scaler_t *s, int choice) {
+    if (choice == g_cubic || choice < 0 || choice >= (int)(sizeof CUBIC_A / sizeof *CUBIC_A)) return;
+    g_cubic = choice;
+    build_across();
+    s->taps_h = 0;                      /* picture_begin builds the rows' filters again */
 }
 
 static void pad(uint8_t *line, const uint8_t *src, int in) {
@@ -607,6 +624,41 @@ int parity_next(parity_t *p, float frac) {
     const int a = p->alternating < 0 ? -p->alternating : p->alternating;
     const int c = p->constant < 0 ? -p->constant : p->constant;
     return a >= c ? (p->alternating > 0) ^ odd : p->constant > 0;
+}
+
+/* ---- sharpening ---- */
+void field_sharpen(field_t *f, int line0, int line1, int gain, int core) {
+    if (gain <= 0) return;
+    for (int l = line0; l < line1; l++) {
+        uint8_t line[FIELD_W + 2 * PAD], *o = f->y[l];
+        const uint8_t *p = line + PAD;
+        pad(line, o, FIELD_W);
+#ifdef __ARM_NEON
+        /* (2 m 32 gain + 32768) >> 16 is the plain code's (m gain + 512) >> 10 */
+        const uint16x8_t vcore = vdupq_n_u16((uint16_t)core);
+        const int16_t k = (int16_t)(32 * gain);
+        const uint8x16_t lo = vdupq_n_u8(16), hi = vdupq_n_u8(235);
+        for (int x = 0; x < FIELD_W; x += 16) {
+            const uint8x16_t a = vld1q_u8(p + x - 2), b = vld1q_u8(p + x), c = vld1q_u8(p + x + 2);
+            const int16x8_t d0 = vreinterpretq_s16_u16(vsubq_u16(vshll_n_u8(vget_low_u8(b), 1), vaddl_u8(vget_low_u8(a), vget_low_u8(c))));
+            const int16x8_t d1 = vreinterpretq_s16_u16(vsubq_u16(vshll_high_n_u8(b, 1), vaddl_high_u8(a, c)));
+            const int16x8_t s0 = vshrq_n_s16(d0, 15), s1 = vshrq_n_s16(d1, 15);
+            int16x8_t e0 = vqrdmulhq_n_s16(vreinterpretq_s16_u16(vqsubq_u16(vreinterpretq_u16_s16(vabsq_s16(d0)), vcore)), k);
+            int16x8_t e1 = vqrdmulhq_n_s16(vreinterpretq_s16_u16(vqsubq_u16(vreinterpretq_u16_s16(vabsq_s16(d1)), vcore)), k);
+            e0 = vsubq_s16(veorq_s16(e0, s0), s0);
+            e1 = vsubq_s16(veorq_s16(e1, s1), s1);
+            const int16x8_t v0 = vreinterpretq_s16_u16(vaddw_u8(vreinterpretq_u16_s16(e0), vget_low_u8(b)));
+            const int16x8_t v1 = vreinterpretq_s16_u16(vaddw_high_u8(vreinterpretq_u16_s16(e1), b));
+            vst1q_u8(o + x, vminq_u8(vmaxq_u8(vqmovun_high_s16(vqmovun_s16(v0), v1), lo), hi));
+        }
+#else
+        for (int x = 0; x < FIELD_W; x++) {
+            const int d = 2 * p[x] - p[x - 2] - p[x + 2], m = (d < 0 ? -d : d) - core;
+            const int e = m > 0 ? (m * gain + 512) >> 10 : 0, v = p[x] + (d < 0 ? -e : e);
+            o[x] = (uint8_t)(v < 16 ? 16 : v > 235 ? 235 : v);
+        }
+#endif
+    }
 }
 
 /* ---- grain ---- */

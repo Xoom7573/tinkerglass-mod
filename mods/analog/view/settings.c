@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 #include "settings.h"
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 static int on(const char *v, int dflt) {
@@ -22,6 +23,14 @@ static int choice(const char *v, const char *const *labels, int dflt) {
 static const char *const HUD_SIDE[] = { "Off", "Left", "Right", "Center", NULL };
 static const char *const HUD_VPOS[] = { "Bottom", "Middle", "Top", NULL };
 static const char *const HUD_SIZE[] = { "Small", "Medium", "Large", "Extra large", NULL };
+static const char *const SCALER[] = { "Normal", "Sharper", "Sharpest", NULL };
+
+/* an int setting within mod.json's limits */
+static int number(const char *v, int min, int max, int dflt) {
+    char *end;
+    const long n = strtol(v, &end, 10);
+    return end == v || *end ? dflt : n < min ? min : n > max ? max : (int)n;
+}
 
 void settings_read(const char *path, analog_settings_t *s) {
     s->wide = 1;
@@ -37,6 +46,8 @@ void settings_read(const char *path, analog_settings_t *s) {
     s->hud_side = 3;                    /* Center */
     s->hud_vpos = 2;                    /* Top */
     s->hud_size = 1;                    /* Medium */
+    s->sharpen = s->sharpen_core = s->sharpen_scaler = 0;
+    int sharpen = 0, strength = 50, noise = 12, scaler = 0;
     FILE *f = fopen(path, "r");
     if (!f) return;
     char line[128];
@@ -59,8 +70,13 @@ void settings_read(const char *path, analog_settings_t *s) {
         if (!strcmp(line, "hud_side")) s->hud_side = choice(v, HUD_SIDE, 3);
         if (!strcmp(line, "hud_vpos")) s->hud_vpos = choice(v, HUD_VPOS, 2);
         if (!strcmp(line, "hud_size")) s->hud_size = choice(v, HUD_SIZE, 1);
+        if (!strcmp(line, "sharpen")) sharpen = on(v, 0);
+        if (!strcmp(line, "sharpen_strength")) strength = number(v, 0, 100, 50);
+        if (!strcmp(line, "sharpen_noise")) noise = number(v, 0, 40, 12);
+        if (!strcmp(line, "sharpen_scaler")) scaler = choice(v, SCALER, 0);
     }
     fclose(f);
+    if (sharpen) { s->sharpen = strength; s->sharpen_core = noise; s->sharpen_scaler = scaler; }
 }
 
 void settings_apply(const analog_settings_t *s, int *despike, int *steady, int *calm, int *lowpass, int *flywheel, int *hold) {

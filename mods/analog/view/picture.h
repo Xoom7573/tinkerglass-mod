@@ -57,6 +57,12 @@ void field_calm(calm_t *m, field_t *f, int line0, int line1);
 extern int g_calm;                      /* 0: no mixing with the frame before (the setting temporal_filter) */
 extern int g_hold_lost;                 /* the setting hold_lost_lines */
 
+/* Lines [line0, line1) with their edges made steeper, across only: each pixel moves away from the mean of the two that lie
+ * two pixels to either side, most at 3 MHz. After field_calm, whose memory of the frame before must not be sharpened.
+ * gain: in 1/256 of the contrast at 3 MHz, 1023 at most, 0: nothing. core: differences up to it are grain and stay, and
+ * it is taken off larger ones, so that nothing jumps at the limit. */
+void field_sharpen(field_t *f, int line0, int line1, int gain, int core);
+
 /* The flight controller's OSD chip draws its text one line higher in every lower field, although the
  * field lies only half a line lower: scaled like the camera's picture, the text shakes by half a
  * line. So blocks with text in them (hard white next to black) are placed by the chip's rule.
@@ -74,6 +80,9 @@ typedef struct {
 } scaler_t;                                 /* one per thread of use */
 /* Before the field's first line */
 void picture_begin(scaler_t *s, const field_t *f);
+/* The scaler's filter: 0 as ever, 1 sharper, 2 sharpest (the setting sharpen_scaler). Between two fields, on the thread
+ * that scales: it builds the tables again */
+void picture_sharpness(scaler_t *s, int choice);
 /* First across for the field's lines, then down for the picture's rows [row0, row1) (even numbers)
  * whose source lines (two above, two below) are done. Both can follow a field that is still
  * coming in. */
