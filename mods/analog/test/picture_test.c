@@ -232,6 +232,26 @@ static void sharpening(void) {
     CHECK(sum == SHARPEN_SUM, "sharpened noise: checksum %08x, not %08x", sum, SHARPEN_SUM);
 }
 
+/* The flight controller's text is found in every tone, and a camera's white is not taken for it */
+static void text_levels(void) {
+    static const struct { uint8_t white, black, sky; } at[] = { { 235, 30, 215 }, { 235, 42, 216 }, { 194, 45, 178 } };
+    for (int t = 0; t < 3; t++) {
+        g_tone = t;
+        for (int pass = 0; pass < 2; pass++) {
+            f.h = 240;
+            for (int l = 0; l < 240; l++) for (int x = 0; x < FIELD_W; x++)
+                f.y[l][x] = l >= 100 && l < 112 && x >= 300 && x < 340 ? (x / 10 & 1 ? (pass ? at[t].sky : at[t].white) : at[t].black) : 100;
+            memset(f.c, 128, sizeof f.c);
+            picture_begin(&s, &f);
+            picture_across(&s, &f, 0, f.h);
+            int n = 0;
+            for (int b = 0; b < width / OSD_BLOCK; b++) n += s.text[105][b];
+            CHECK(pass ? !n : n > 0, "tone %d, %s: %d blocks of text", t, pass ? "sky" : "text", n);
+        }
+    }
+    g_tone = 0;
+}
+
 int main(void) {
     pictures(PIC_W, PIC_H, 0xfab9dd1du);
     pictures(PIC_WIDE, PIC_H, 0xdc6c90a7u);
@@ -250,6 +270,7 @@ int main(void) {
         pictures(PIC_2X_W, PIC_2X_H, scalers[i].sum[2]);
     }
     sharpening();
+    text_levels();
 
     /* Field order */
     parity_t p = { 0 };

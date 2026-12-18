@@ -119,6 +119,10 @@ int main(void) {
     s = from("hud_side=Left\nhud_vpos=Top\n");
     CHECK(s.hud_side == 1 && s.hud_vpos == 2);
 
+    CHECK(from("").tone == CVBS_TONE_STANDARD && from("tone=x\n").tone == CVBS_TONE_STANDARD);
+    CHECK(from("tone=Natural\n").tone == CVBS_TONE_NATURAL && from("tone=Soft\n").tone == CVBS_TONE_SOFT);
+    CHECK(from("tone=Soft\ntone=Standard\n").tone == CVBS_TONE_STANDARD);
+
     /* sharpening: nothing of it unless the switch is on, whatever its three settings say; out of range is held within */
     s = from("sharpen_strength=80\nsharpen_noise=20\nsharpen_scaler=Sharpest\n");
     CHECK(s.sharpen == 0 && s.sharpen_core == 0 && s.sharpen_scaler == 0);

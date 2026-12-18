@@ -161,13 +161,17 @@ static void across3(const uint8_t *src, int in, uint8_t *dst) {
 #endif
 }
 
-#define OSD_WHITE 225                   /* the text is brighter than nearly all of a camera's picture, */
-#define OSD_BLACK 80                    /* and has a black edge in the same line */
+/* By g_tone, the same levels of the signal in each. osd_white: the text is brighter than nearly all of a camera's picture,
+ * osd_black: and has a black edge in the same line. reach: field_calm's CALM_REACH for the luma */
+static const struct { uint8_t osd_white, osd_black, reach; } LEVELS[] = { { 225, 80, 12 }, { 225, 90, 11 }, { 187, 83, 9 } };
+int g_tone;
+#define TONE_LEVELS LEVELS[__atomic_load_n(&g_tone, __ATOMIC_RELAXED)]
 #define OSD_SURE  16
 
 PER_WIDTH void find_text(scaler_t *s, int l, int width) {
     const uint8_t *p = s->across[0] + (size_t)l * width;
     uint8_t *text = s->text[l];
+    const uint8_t white = TONE_LEVELS.osd_white, black = TONE_LEVELS.osd_black;
     unsigned n = 0;
     int b = 0;
 #ifdef __ARM_NEON
@@ -179,10 +183,10 @@ PER_WIDTH void find_text(scaler_t *s, int l, int width) {
         const uint8x16_t h4 = vpmaxq_u8(vpmaxq_u8(vpmaxq_u8(x[0], x[1]), vpmaxq_u8(x[2], x[3])), vpmaxq_u8(vpmaxq_u8(x[4], x[5]), vpmaxq_u8(x[6], x[7])));
         const uint8x16_t l4 = vpminq_u8(vpminq_u8(vpminq_u8(x[0], x[1]), vpminq_u8(x[2], x[3])), vpminq_u8(vpminq_u8(x[4], x[5]), vpminq_u8(x[6], x[7])));
         const uint8x8_t hi = vpmax_u8(vget_low_u8(h4), vget_high_u8(h4)), lo = vpmin_u8(vget_low_u8(l4), vget_high_u8(l4));
-        const uint8x8_t t = vand_u8(vcge_u8(hi, vdup_n_u8(OSD_WHITE)), vcle_u8(lo, vdup_n_u8(OSD_BLACK)));
+        const uint8x8_t t = vand_u8(vcge_u8(hi, vdup_n_u8(white)), vcle_u8(lo, vdup_n_u8(black)));
         vst1_u8(text + b, vand_u8(t, vdup_n_u8(1)));
         if (vget_lane_u64(vreinterpret_u64_u8(t), 0)) {
-            const uint8x16_t w = vdupq_n_u8(OSD_WHITE);
+            const uint8x16_t w = vdupq_n_u8(white);
             uint8x16_t c[8];
             for (int i = 0; i < 8; i++) c[i] = vcgeq_u8(x[i], w);       /* -1 each, summed mod 256 */
             const uint8x16_t c4 = vpaddq_u8(vpaddq_u8(vpaddq_u8(c[0], c[1]), vpaddq_u8(c[2], c[3])), vpaddq_u8(vpaddq_u8(c[4], c[5]), vpaddq_u8(c[6], c[7])));
@@ -196,9 +200,9 @@ PER_WIDTH void find_text(scaler_t *s, int l, int width) {
         for (int x = 0; x < OSD_BLOCK; x++) {
             hi = p[x] > hi ? p[x] : hi;
             lo = p[x] < lo ? p[x] : lo;
-            c = (uint8_t)(c + (p[x] >= OSD_WHITE));
+            c = (uint8_t)(c + (p[x] >= white));
         }
-        text[b] = hi >= OSD_WHITE && lo <= OSD_BLACK;
+        text[b] = hi >= white && lo <= black;
         n += text[b] ? c : 0;
     }
     s->white[0][l] = (uint16_t)n;
@@ -208,6 +212,7 @@ PER_WIDTH void find_text(scaler_t *s, int l, int width) {
 static void find_text_2x(scaler_t *s, const field_t *f, int l) {
     const uint8_t *p = f->y[l];
     uint8_t *text = s->text[l];
+    const uint8_t white = TONE_LEVELS.osd_white, black = TONE_LEVELS.osd_black;
     unsigned n = 0;
     int b = 0;
 #ifdef __ARM_NEON
@@ -218,10 +223,10 @@ static void find_text_2x(scaler_t *s, const field_t *f, int l) {
                                       vpmax_u8(vpmax_u8(x[4], x[5]), vpmax_u8(x[6], x[7])));
         const uint8x8_t l4 = vpmin_u8(vpmin_u8(vpmin_u8(x[0], x[1]), vpmin_u8(x[2], x[3])),
                                       vpmin_u8(vpmin_u8(x[4], x[5]), vpmin_u8(x[6], x[7])));
-        const uint8x8_t t = vand_u8(vcge_u8(h4, vdup_n_u8(OSD_WHITE)), vcle_u8(l4, vdup_n_u8(OSD_BLACK)));
+        const uint8x8_t t = vand_u8(vcge_u8(h4, vdup_n_u8(white)), vcle_u8(l4, vdup_n_u8(black)));
         vst1_u8(text + b, vand_u8(t, vdup_n_u8(1)));
         if (vget_lane_u64(vreinterpret_u64_u8(t), 0)) {
-            const uint8x8_t w = vdup_n_u8(OSD_WHITE);
+            const uint8x8_t w = vdup_n_u8(white);
             uint8x8_t c[8];
             for (int i = 0; i < 8; i++) c[i] = vcge_u8(x[i], w);
             const uint8x8_t c4 = vpadd_u8(vpadd_u8(vpadd_u8(c[0], c[1]), vpadd_u8(c[2], c[3])),
@@ -236,9 +241,9 @@ static void find_text_2x(scaler_t *s, const field_t *f, int l) {
         for (int x = 0; x < OSD_BLOCK / 2; x++) {
             hi = p[x] > hi ? p[x] : hi;
             lo = p[x] < lo ? p[x] : lo;
-            c = (uint8_t)(c + (p[x] >= OSD_WHITE));
+            c = (uint8_t)(c + (p[x] >= white));
         }
-        text[b] = hi >= OSD_WHITE && lo <= OSD_BLACK;
+        text[b] = hi >= white && lo <= black;
         n += text[b] ? 2u * c : 0;
     }
     s->white[0][l] = (uint16_t)n;
@@ -662,15 +667,15 @@ void field_sharpen(field_t *f, int line0, int line1, int gain, int core) {
 }
 
 /* ---- grain ---- */
-#define CALM_REACH 12           /* mean difference over 5 pixels from which on nothing is mixed */
+#define CALM_REACH 12           /* mean difference over 5 pixels from which on nothing is mixed (luma: LEVELS) */
 #define CALM_MAX   160          /* of 256: the most that comes from the frame before (halves the grain) */
 
-static void calm(uint8_t *p, uint8_t *old, int n) {
+static void calm(uint8_t *p, uint8_t *old, int n, int reach) {
     int x = 0;
 #ifdef __ARM_NEON
     /* The differences stay in registers, a window over 16 pixels and a vector either side, the edge ones repeated
      * (n is a multiple of 16). (e w + 128) >> 8 is SQRDMULH by w << 7: exact, as w << 7 <= CALM_MAX << 7 fits. */
-    const uint16x8_t reach = vdupq_n_u16(CALM_REACH * 8), top = vdupq_n_u16(CALM_MAX << 7);
+    const uint16x8_t vreach = vdupq_n_u16((uint16_t)(reach * 8)), top = vdupq_n_u16(CALM_MAX << 7);
     uint8x16_t pv = vld1q_u8(p), ov = vld1q_u8(old);
     int16x8_t c0 = vreinterpretq_s16_u16(vsubl_u8(vget_low_u8(ov), vget_low_u8(pv)));
     int16x8_t c1 = vreinterpretq_s16_u16(vsubl_high_u8(ov, pv));
@@ -678,7 +683,7 @@ static void calm(uint8_t *p, uint8_t *old, int n) {
 #define CALM8(l, c, r, pb, out) do { \
         const int16x8_t m_ = vabsq_s16(vaddq_s16(vshlq_n_s16(vaddq_s16(c, vaddq_s16(vextq_s16(l, c, 7), vextq_s16(c, r, 1))), 1), \
                                                  vaddq_s16(vextq_s16(l, c, 6), vextq_s16(c, r, 2)))); \
-        const uint16x8_t w_ = vminq_u16(vshlq_n_u16(vqsubq_u16(reach, vreinterpretq_u16_s16(m_)), 9), top); \
+        const uint16x8_t w_ = vminq_u16(vshlq_n_u16(vqsubq_u16(vreach, vreinterpretq_u16_s16(m_)), 9), top); \
         out = vaddw_u8(vreinterpretq_u16_s16(vqrdmulhq_s16(c, vreinterpretq_s16_u16(w_))), pb); } while (0)
     for (;; x += 16) {
         int16x8_t r0, r1;
@@ -708,7 +713,7 @@ static void calm(uint8_t *p, uint8_t *old, int n) {
     for (; x < n; x++) {
         int m = 2 * e[x] + 2 * (e[x - 1] + e[x + 1]) + e[x - 2] + e[x + 2];         /* 8 x the mean */
         m = m < 0 ? -m : m;
-        int w = m < CALM_REACH * 8 ? (CALM_REACH * 8 - m) * 4 : 0;
+        int w = m < reach * 8 ? (reach * 8 - m) * 4 : 0;
         w = w > CALM_MAX ? CALM_MAX : w;
         p[x] = old[x] = (uint8_t)(p[x] + ((e[x] * w + 128) >> 8));
     }
@@ -743,7 +748,7 @@ void field_calm(calm_t *m, field_t *f, int line0, int line1) {
             for (int p = 0; p < 2; p++) memcpy(m->c[k][p][l], f->c[p][l], FIELD_W / 2);
             continue;
         }
-        calm(f->y[l], m->y[k][l], FIELD_W);
-        for (int p = 0; p < 2; p++) calm(f->c[p][l], m->c[k][p][l], FIELD_W / 2);
+        calm(f->y[l], m->y[k][l], FIELD_W, TONE_LEVELS.reach);
+        for (int p = 0; p < 2; p++) calm(f->c[p][l], m->c[k][p][l], FIELD_W / 2, CALM_REACH);
     }
 }
