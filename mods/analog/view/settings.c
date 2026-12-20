@@ -23,7 +23,7 @@ static int choice(const char *v, const char *const *labels, int dflt) {
 static const char *const HUD_SIDE[] = { "Off", "Left", "Right", "Center", NULL };
 static const char *const HUD_VPOS[] = { "Bottom", "Middle", "Top", NULL };
 static const char *const HUD_SIZE[] = { "Small", "Medium", "Large", "Extra large", NULL };
-static const char *const TONE_LABEL[] = { "Standard", "Natural", "Soft", NULL };       /* CVBS_TONE_* */
+static const char *const TONE_LABEL[] = { "Standard", "Natural", "Soft", "Custom", NULL };       /* CVBS_TONE_* */
 static const char *const SCALER[] = { "Normal", "Sharper", "Sharpest", NULL };
 
 /* an int setting within mod.json's limits */
@@ -48,6 +48,10 @@ void settings_read(const char *path, analog_settings_t *s) {
     s->hud_vpos = 2;                    /* Top */
     s->hud_size = 1;                    /* Medium */
     s->tone = 0;
+    s->tone_brightness = 4;
+    s->tone_contrast = 80;
+    s->tone_shadows = s->tone_highlights = 0;
+    s->tone_colour = 100;
     s->sharpen = s->sharpen_core = s->sharpen_scaler = 0;
     int sharpen = 0, strength = 50, noise = 12, scaler = 0;
     FILE *f = fopen(path, "r");
@@ -73,6 +77,11 @@ void settings_read(const char *path, analog_settings_t *s) {
         if (!strcmp(line, "hud_vpos")) s->hud_vpos = choice(v, HUD_VPOS, 2);
         if (!strcmp(line, "hud_size")) s->hud_size = choice(v, HUD_SIZE, 1);
         if (!strcmp(line, "tone")) s->tone = choice(v, TONE_LABEL, 0);
+        if (!strcmp(line, "tone_brightness")) s->tone_brightness = number(v, -20, 20, 4);
+        if (!strcmp(line, "tone_contrast")) s->tone_contrast = number(v, 50, 120, 80);
+        if (!strcmp(line, "tone_shadows")) s->tone_shadows = number(v, 0, 100, 0);
+        if (!strcmp(line, "tone_highlights")) s->tone_highlights = number(v, 0, 100, 0);
+        if (!strcmp(line, "tone_colour")) s->tone_colour = number(v, 0, 150, 100);
         if (!strcmp(line, "sharpen")) sharpen = on(v, 0);
         if (!strcmp(line, "sharpen_strength")) strength = number(v, 0, 100, 50);
         if (!strcmp(line, "sharpen_noise")) noise = number(v, 0, 40, 12);

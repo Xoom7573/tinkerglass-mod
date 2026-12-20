@@ -238,6 +238,7 @@ static void *scaler(void *arg) {
                 for (int l = lines; l < have || (state == SHOW && rows < g_height);) {
                     const int e = l + 8 < have ? l + 8 : have;
                     field_calm(&calm, f, l, e);
+                    picture_curve(&s, f, l, e);
                     field_sharpen(f, l, e, (int)(sharp & 0xffffu), (int)(sharp >> 16 & 255u));
                     picture_across(&s, f, l, e);
                     l = e;
@@ -288,9 +289,11 @@ static void *scaler(void *arg) {
 
 /* ---- decoding ---- */
 static fm_cvbs_demod_t D;
+static tone_t g_tone;                   /* from the next field on (field_begin) */
+static int g_colour = 100;
 static void tone_apply(const analog_settings_t *s) {
-    D.tone = s->tone;
-    __atomic_store_n(&g_tone, s->tone, __ATOMIC_RELAXED);
+    g_tone = (tone_t){ s->tone, s->tone_brightness, s->tone_contrast, s->tone_shadows, s->tone_highlights };
+    g_colour = s->tone_colour;
 }
 static struct {
     field_t *f; unsigned slot; int lines;       /* the field being decoded; NULL: nobody wants it */
@@ -338,12 +341,15 @@ static void field_begin(void) {
     v_locked = D.v_locked;
     const int lower = parity_next(&V.parity, D.vs_frac);
     V.hsync0 = D.hsync_count; V.lines = 0; V.f = NULL;
+    D.tone = g_tone.tone;
+    D.colour = g_colour;
     pthread_mutex_lock(&P.mu);
     if (P.begun - P.taken < FIELDS) {
         V.slot = P.begun % FIELDS;
         V.f = &P.f[V.slot];
         V.f->h = D.out_h == 288 ? 288 : 240;
         V.f->lower = lower;
+        V.f->tone = g_tone;
         P.lines[V.slot] = 0; P.state[V.slot] = GROWING;
         P.begun++;
         pthread_cond_broadcast(&P.cv);

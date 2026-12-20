@@ -161,17 +161,15 @@ static void across3(const uint8_t *src, int in, uint8_t *dst) {
 #endif
 }
 
-/* By g_tone, the same levels of the signal in each. osd_white: the text is brighter than nearly all of a camera's picture,
- * osd_black: and has a black edge in the same line. reach: field_calm's CALM_REACH for the luma */
-static const struct { uint8_t osd_white, osd_black, reach; } LEVELS[] = { { 225, 80, 12 }, { 225, 90, 11 }, { 187, 83, 9 } };
-int g_tone;
-#define TONE_LEVELS LEVELS[__atomic_load_n(&g_tone, __ATOMIC_RELAXED)]
+/* By tone, the same levels of the signal in each. osd_white: the text is brighter than nearly all of a camera's picture,
+ * osd_black: and has a black edge in the same line (custom: before its curve). reach: field_calm's CALM_REACH for the luma */
+static const struct { uint8_t osd_white, osd_black, reach; } LEVELS[CVBS_TONES] = { { 225, 80, 12 }, { 225, 90, 11 }, { 187, 83, 9 }, { 175, 79, 8 } };
 #define OSD_SURE  16
 
 PER_WIDTH void find_text(scaler_t *s, int l, int width) {
     const uint8_t *p = s->across[0] + (size_t)l * width;
     uint8_t *text = s->text[l];
-    const uint8_t white = TONE_LEVELS.osd_white, black = TONE_LEVELS.osd_black;
+    const uint8_t white = s->osd_white, black = s->osd_black;
     unsigned n = 0;
     int b = 0;
 #ifdef __ARM_NEON
@@ -212,7 +210,7 @@ PER_WIDTH void find_text(scaler_t *s, int l, int width) {
 static void find_text_2x(scaler_t *s, const field_t *f, int l) {
     const uint8_t *p = f->y[l];
     uint8_t *text = s->text[l];
-    const uint8_t white = TONE_LEVELS.osd_white, black = TONE_LEVELS.osd_black;
+    const uint8_t white = s->osd_white, black = s->osd_black;
     unsigned n = 0;
     int b = 0;
 #ifdef __ARM_NEON
@@ -251,7 +249,52 @@ static void find_text_2x(scaler_t *s, const field_t *f, int l) {
 
 static void build_taps(scaler_t *s, int h, int out_h);
 
+/* What the sliders make of a level of the signal (0 blanking, 1 is 100 IRE): 0 black to 1 white. It never falls: the lift's
+ * slope is 1 + a (1 - x) (1 - 3 x), at least 1 - a / 3 */
+static double tone_curve(const tone_t *t, double level) {
+    double x = level * t->contrast / 100;
+    if (x > 0 && x < 1) x += 1.5 * t->shadows / 100 * x * (1 - x) * (1 - x);
+    x += t->brightness / 100.0;
+    const double room = t->highlights / 200.0, knee = 1 - room;
+    if (room > 0 && x > knee) x = knee + room * (1 - exp(-(x - knee) / room));
+    return x < 0 ? 0 : x > 1 ? 1 : x;
+}
+
+static void build_tone(scaler_t *s, const tone_t *t) {
+    s->tone = *t;
+    s->osd_white = LEVELS[t->tone].osd_white;
+    s->osd_black = LEVELS[t->tone].osd_black;
+    if (t->tone != CVBS_TONE_CUSTOM) return;
+    for (int i = 0; i < 256; i++) {
+        const double y = (i < 16 ? 0 : i > 235 ? 219 : i - 16) / 219.0;
+        s->curve[i] = (uint8_t)(16 + lround(219 * tone_curve(t, CVBS_CUSTOM_BLACK + y * (CVBS_CUSTOM_WHITE - CVBS_CUSTOM_BLACK))));
+    }
+    /* where the curve ends in white or black, text that went through the scaler is a little off it */
+    const uint8_t white = s->curve[s->osd_white], black = s->curve[s->osd_black];
+    s->osd_white = white > 230 ? 230 : white;
+    s->osd_black = black < 24 ? 24 : black;
+}
+
+void picture_curve(const scaler_t *s, field_t *f, int line0, int line1) {
+    if (s->tone.tone != CVBS_TONE_CUSTOM) return;
+    uint8_t *p = f->y[line0], *const end = p + (size_t)(line1 - line0) * FIELD_W;
+#ifdef __ARM_NEON
+    uint8x16x4_t t[4];
+    for (int i = 0; i < 16; i++) t[i / 4].val[i % 4] = vld1q_u8(s->curve + 16 * i);
+    const uint8x16_t q = vdupq_n_u8(64);
+    for (; p < end; p += 16) {                  /* an index outside its 64 bytes leaves the byte as it is */
+        uint8x16_t i = vld1q_u8(p), o = vqtbl4q_u8(t[0], i);
+        o = vqtbx4q_u8(o, t[1], i = vsubq_u8(i, q));
+        o = vqtbx4q_u8(o, t[2], i = vsubq_u8(i, q));
+        vst1q_u8(p, vqtbx4q_u8(o, t[3], vsubq_u8(i, q)));
+    }
+#else
+    for (; p < end; p++) *p = s->curve[*p];
+#endif
+}
+
 void picture_begin(scaler_t *s, const field_t *f) {
+    if (!s->osd_white || memcmp(&s->tone, &f->tone, sizeof s->tone)) build_tone(s, &f->tone);
     if (s->h == f->h && s->lower != f->lower) {
         /* not filled in yet for this field: white[0] is the last field's, white[1] the one's before */
         const uint16_t *up = s->white[s->lower ? 1 : 0], *low = s->white[s->lower ? 0 : 1];
@@ -748,7 +791,7 @@ void field_calm(calm_t *m, field_t *f, int line0, int line1) {
             for (int p = 0; p < 2; p++) memcpy(m->c[k][p][l], f->c[p][l], FIELD_W / 2);
             continue;
         }
-        calm(f->y[l], m->y[k][l], FIELD_W, TONE_LEVELS.reach);
+        calm(f->y[l], m->y[k][l], FIELD_W, LEVELS[f->tone.tone].reach);
         for (int p = 0; p < 2; p++) calm(f->c[p][l], m->c[k][p][l], FIELD_W / 2, CALM_REACH);
     }
 }

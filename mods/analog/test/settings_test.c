@@ -122,6 +122,14 @@ int main(void) {
     CHECK(from("").tone == CVBS_TONE_STANDARD && from("tone=x\n").tone == CVBS_TONE_STANDARD);
     CHECK(from("tone=Natural\n").tone == CVBS_TONE_NATURAL && from("tone=Soft\n").tone == CVBS_TONE_SOFT);
     CHECK(from("tone=Soft\ntone=Standard\n").tone == CVBS_TONE_STANDARD);
+    s = from("tone=Custom\n");
+    CHECK(s.tone == CVBS_TONE_CUSTOM && s.tone_brightness == 4 && s.tone_contrast == 80 && s.tone_shadows == 0 && s.tone_highlights == 0 && s.tone_colour == 100);
+    s = from("tone=Custom\ntone_brightness=-6\ntone_contrast=95\ntone_shadows=30\ntone_highlights=40\ntone_colour=0\n");
+    CHECK(s.tone_brightness == -6 && s.tone_contrast == 95 && s.tone_shadows == 30 && s.tone_highlights == 40 && s.tone_colour == 0);
+    s = from("tone_brightness=-99\ntone_contrast=0\ntone_shadows=-1\ntone_highlights=900\ntone_colour=900\n");
+    CHECK(s.tone == CVBS_TONE_STANDARD && s.tone_brightness == -20 && s.tone_contrast == 50 && s.tone_shadows == 0 && s.tone_highlights == 100 && s.tone_colour == 150);
+    s = from("tone_brightness=x\ntone_contrast=\ntone_shadows=1x\ntone_highlights=x\ntone_colour=x\n");
+    CHECK(s.tone_brightness == 4 && s.tone_contrast == 80 && s.tone_shadows == 0 && s.tone_highlights == 0 && s.tone_colour == 100);
 
     /* sharpening: nothing of it unless the switch is on, whatever its three settings say; out of range is held within */
     s = from("sharpen_strength=80\nsharpen_noise=20\nsharpen_scaler=Sharpest\n");
