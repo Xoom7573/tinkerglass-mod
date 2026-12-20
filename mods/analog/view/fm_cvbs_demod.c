@@ -142,6 +142,7 @@ static const struct { float black, white, colour; } TONE[CVBS_TONES][2] = {
     { { 0.075f, 1.0f, 1.0f - 0.075f }, { 0.0f, 1.0f, 1.0f } },
     { { 0.0f, 1.0f, 1.0f }, { 0.0f, 1.0f, 1.0f } },
     { { -0.05f, 1.24f, 1.0f }, { -0.05f, 1.24f, 1.0f } },
+    { { CVBS_CUSTOM_BLACK, CVBS_CUSTOM_WHITE, 1.0f }, { CVBS_CUSTOM_BLACK, CVBS_CUSTOM_WHITE, 1.0f } },
 };
 
 /* ====================================================================================
@@ -993,6 +994,7 @@ void fm_cvbs_init(fm_cvbs_demod_t *d, uint32_t sample_rate_hz, int enable_color)
     d->enable_color   = enable_color;
     d->despike        = CVBS_CLICK_SPIKES;
     d->force_std      = CVBS_STD_AUTO;
+    d->colour         = 100;
     d->detected_std   = CVBS_STD_NTSC;
     d->out_h          = 240;
 
@@ -1415,7 +1417,7 @@ static void decode_scanline(fm_cvbs_demod_t *d, const int16_t *line, int avail, 
      * matrix also carries the rotation by e^{-j w shift}. */
     chroma_cfg_t cc;
     {
-        const float ku = 255.0f * chroma_scale / TONE[d->tone][si].colour;
+        const float ku = 255.0f * chroma_scale / TONE[d->tone][si].colour * (d->tone == CVBS_TONE_CUSTOM ? (float)d->colour / 100.0f : 1.0f);
         const float uu =  ku * e_c, uv = -ku * e_s;                     /* U = uu*u + uv*v */
         const float vu = -ku * e_s * v_sign, vv = -ku * e_c * v_sign;   /* V = vu*u + vv*v */
         const float cs = d->lo_cos[si][shift], ss = d->lo_sin[si][shift];

@@ -4,6 +4,7 @@
 #ifndef ANALOG_PICTURE_H
 #define ANALOG_PICTURE_H
 #include <stdint.h>
+#include "fm_cvbs_demod.h"
 
 #define FIELD_W  640
 #define FIELD_H  288            /* PAL; NTSC has 240 lines */
@@ -13,8 +14,13 @@
 #define PIC_H    1080
 #define PIC_2X_H 960            /* Native 2x: exact 2x NTSC height (480 -> 960), centred */
 
+/* The setting tone, and for CVBS_TONE_CUSTOM its sliders in %. contrast: 100 shows 100 IRE as white, black stays. shadows:
+ * dark parts lighter, black and white stay. highlights: how far below white the curve begins to bend towards it. */
+typedef struct { int tone, brightness, contrast, shadows, highlights; } tone_t;
+
 /* One field as the decoder drew it, before scaling. */
 typedef struct {
+    tone_t tone;                /* it was decoded with, so that a change never meets a field of the old one */
     int h;                      /* lines */
     int lower;                  /* its lines lie between (below) those of the other field */
     uint64_t t_us;              /* when its last samples arrived */
@@ -55,7 +61,6 @@ typedef struct {
 } calm_t;
 void field_calm(calm_t *m, field_t *f, int line0, int line1);
 extern int g_calm;                      /* 0: no mixing with the frame before (the setting temporal_filter) */
-extern int g_tone;                      /* the decoder's CVBS_TONE_* (the setting tone): the same step or text has other values */
 extern int g_hold_lost;                 /* the setting hold_lost_lines */
 
 /* Lines [line0, line1) with their edges made steeper, across only: each pixel moves away from the mean of the two that lie
@@ -74,6 +79,9 @@ typedef struct {
     uint8_t across[3][FIELD_H * PIC_WIDE];  /* Y, Cb, Cr; a line every `width` bytes */
     uint8_t text[FIELD_H][PIC_WIDE / OSD_BLOCK];
     uint16_t white[2][FIELD_H];             /* per line: this field's and the one before */
+    tone_t tone;                            /* the two below are for */
+    uint8_t osd_white, osd_black;           /* the text's limits (find_text) */
+    uint8_t curve[256];                     /* CVBS_TONE_CUSTOM: the decoder's Y to the picture's */
     int h, lower, osd;                      /* osd > 0: the rule applies */
     int taps_h, taps_out_h;                 /* field and picture heights the tables below are for */
     row_tap_t luma[2][PIC_H], text_taps[2][PIC_H], chroma[2][PIC_H / 2];  /* by lower */
@@ -81,6 +89,9 @@ typedef struct {
 } scaler_t;                                 /* one per thread of use */
 /* Before the field's first line */
 void picture_begin(scaler_t *s, const field_t *f);
+/* Lines [line0, line1) through the sliders' curve; nothing in the other tones. After field_calm, whose reach is for even
+ * steps, and before field_sharpen, so that its noise limit is for what is seen */
+void picture_curve(const scaler_t *s, field_t *f, int line0, int line1);
 /* The scaler's filter: 0 as ever, 1 sharper, 2 sharpest (the setting sharpen_scaler). Between two fields, on the thread
  * that scales: it builds the tables again */
 void picture_sharpness(scaler_t *s, int choice);

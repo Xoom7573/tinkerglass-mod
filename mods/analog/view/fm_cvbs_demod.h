@@ -42,8 +42,11 @@ extern "C" {
 #define CVBS_COMB_K     3
 #define CVBS_CHROMA_MAX 304
 
-/* Config.tone: as ever, black at the blanking level, and that with less contrast */
-enum { CVBS_TONE_STANDARD = 0, CVBS_TONE_NATURAL = 1, CVBS_TONE_SOFT = 2, CVBS_TONES = 3 };
+/* Config.tone: as ever, black at the blanking level, that with less contrast, and all of the signal for picture_curve */
+enum { CVBS_TONE_STANDARD = 0, CVBS_TONE_NATURAL = 1, CVBS_TONE_SOFT = 2, CVBS_TONE_CUSTOM = 3, CVBS_TONES = 4 };
+/* What CVBS_TONE_CUSTOM shows as black and as white, as parts of the span from blanking to white */
+#define CVBS_CUSTOM_BLACK -0.06f
+#define CVBS_CUSTOM_WHITE 1.34f
 
 typedef enum {
     CVBS_STD_AUTO = 0,
@@ -63,6 +66,7 @@ typedef struct {
     int      despike;          /* click filter of the phase8 path: CVBS_CLICK_* (default CVBS_CLICK_SPIKES) */
     int      steady_black;     /* 1 = each line takes the smoothed blanking level instead of its own back porch's */
     int      tone;             /* CVBS_TONE_*: the levels shown as black and as white */
+    int      colour;           /* CVBS_TONE_CUSTOM: the colour's strength in % */
     int      flywheel;         /* 1 = line and field flywheel (pulses only where predicted; default), 0 = any pulse */
     cvbs_std_t force_std;      /* CVBS_STD_AUTO, NTSC, or PAL */
 
