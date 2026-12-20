@@ -134,8 +134,16 @@ static const float BURST_NOM[2] = { 0.2f, 0.2142857f };
 /* Blanking->white span as a multiple of the sync pulse height: NTSC 100/40 IRE, PAL 700/300 mV */
 static const float SPAN_PER_SYNC[2] = { 2.5f, 2.3333333f };
 
-/* Black above blanking, as a part of that span: NTSC's 7.5 IRE setup */
-static const float SETUP[2] = { 0.075f, 0.0f };
+/* What the picture shows as black and as white, as parts of that span above blanking, and what its colour is divided by.
+ * Standard takes off NTSC's 7.5 IRE setup, which FPV cameras do not send: their shadows below it are black. Soft has the
+ * levels of HDZero's analog input, read off a side by side picture of one scene: blanking at 10 of 255, 100 IRE at 208,
+ * and white only at 124 IRE, as cameras send a sky above 100. The colour stays, there too. */
+static const struct { float black, white, colour; } TONE[CVBS_TONES][2] = {
+    { { 0.075f, 1.0f, 1.0f - 0.075f }, { 0.0f, 1.0f, 1.0f } },
+    { { 0.0f, 1.0f, 1.0f }, { 0.0f, 1.0f, 1.0f } },
+    { { -0.05f, 1.24f, 1.0f }, { -0.05f, 1.24f, 1.0f } },
+    { { CVBS_CUSTOM_BLACK, CVBS_CUSTOM_WHITE, 1.0f }, { CVBS_CUSTOM_BLACK, CVBS_CUSTOM_WHITE, 1.0f } },
+};
 
 /* ====================================================================================
  * Kernel 1: FM discriminator
@@ -986,6 +994,7 @@ void fm_cvbs_init(fm_cvbs_demod_t *d, uint32_t sample_rate_hz, int enable_color)
     d->enable_color   = enable_color;
     d->despike        = CVBS_CLICK_SPIKES;
     d->force_std      = CVBS_STD_AUTO;
+    d->colour         = 100;
     d->detected_std   = CVBS_STD_NTSC;
     d->out_h          = 240;
 
@@ -1379,10 +1388,10 @@ static void decode_scanline(fm_cvbs_demod_t *d, const int16_t *line, int avail, 
     pc.cidx  = d->pc_idx[si];
     pc.simd  = d->px_simd[si];
     {
-        const float b = (blank_avg + SETUP[si] * video_span) * Q13_F;
+        const float b = (blank_avg + TONE[d->tone][si].black * video_span) * Q13_F;
         pc.blank = (int16_t)sat16((int32_t)(b < 0.0f ? b - 0.5f : b + 0.5f));
         /* Q13 radians -> Q6 pixel units: 255 * 64 / (span * 8192), as mantissa * 2^sy */
-        float gy = (255.0f * 64.0f / Q13_F) * inv_video_span / (1.0f - SETUP[si]);
+        float gy = (255.0f * 64.0f / Q13_F) * inv_video_span / (TONE[d->tone][si].white - TONE[d->tone][si].black);
         int sy = 0;
         while (gy >= 1.0f && sy < 12) { gy *= 0.5f; sy++; }
         const int32_t q = (int32_t)(gy * 32768.0f + 0.5f);
@@ -1408,7 +1417,7 @@ static void decode_scanline(fm_cvbs_demod_t *d, const int16_t *line, int avail, 
      * matrix also carries the rotation by e^{-j w shift}. */
     chroma_cfg_t cc;
     {
-        const float ku = 255.0f * chroma_scale / (1.0f - SETUP[si]);
+        const float ku = 255.0f * chroma_scale / TONE[d->tone][si].colour * (d->tone == CVBS_TONE_CUSTOM ? (float)d->colour / 100.0f : 1.0f);
         const float uu =  ku * e_c, uv = -ku * e_s;                     /* U = uu*u + uv*v */
         const float vu = -ku * e_s * v_sign, vv = -ku * e_c * v_sign;   /* V = vu*u + vv*v */
         const float cs = d->lo_cos[si][shift], ss = d->lo_sin[si][shift];

@@ -26,6 +26,8 @@ static double gauss(void) {
 
 /* Composite level in IRE at time t: sync, a burst of `burst` x 20 IRE peak, and a flat colour of
  * `chroma` x the burst's amplitude; in PAL, V changes its sign from line to line. */
+static double flat = -1000;    /* IRE: a grey of that level in place of the colour, and a white bar on its right */
+static int tone, colour = 100;
 static double detail;          /* Hz: upright stripes in place of the colour */
 static double composite(double t, double burst, double chroma) {
     const double tf = fmod(t, FIELD), h = fmod(t, LINE), us = h * 1e6, wt = 2 * M_PI * FSC * t;
@@ -34,6 +36,7 @@ static double composite(double t, double burst, double chroma) {
     const double v = pal && ((long)(t / LINE) & 1) ? -1 : 1;
     if (us > 5.6 && us < 7.8) return pal ? 21.4 * burst * (-cos(wt) - v * sin(wt)) / sqrt(2) : -20 * burst * cos(wt);
     if (tf < 20 * LINE || us < 10.5 || us > 62) return 0;
+    if (flat > -1000) return us > 48 && us < 56 ? 100 : flat;
     if (detail > 0) return 45 + 20 * cos(2 * M_PI * detail * h);
     return 45 + 20 * burst * chroma * (cos(2.2) * cos(wt) - v * sin(2.2) * sin(wt));
 }
@@ -41,6 +44,8 @@ static double composite(double t, double burst, double chroma) {
 /* The picture of the last FIELDS - WARM fields, 80 pixels in the middle of each row averaged */
 static void run(double burst, double chroma, double sigma, int (*px)[240][3]) {
     fm_cvbs_init(&d, 15360000, 1);
+    d.tone = tone;
+    d.colour = colour;
     static uint8_t buf[4096];
     double phase = 0;
     int field = 0;
@@ -132,9 +137,49 @@ static double stripes(double f) {
     return sum / (0.2 * 255 / (pal ? 1 : 0.925));
 }
 
+/* The grey, 0 to 255, that a level of the signal comes out as. PAL: in % of its white, which is 2.33 sync pulses up, not 2.5 */
+static int level(int t, double ire) {
+    tone = t; flat = pal ? ire * 2.8 / 3 : ire;
+    run(1.0, 0, 0.0, px);
+    tone = 0; flat = -1000;
+    long sum = 0;
+    for (int f = 0; f < FIELDS - WARM; f++) for (int y = 100; y < 140; y++) sum += px[f][y][1];
+    return (int)(sum / ((FIELDS - WARM) * 40));
+}
+
+static void tones(void) {
+    /* 4 IRE: shadows; 110: a bright sky */
+    static const double ire[] = { 0, 4, 50, 100, 110 };
+    static const int want[2][CVBS_TONES][5] = {
+        { { 0, 0, 117, 255, 255 }, { 0, 10, 128, 255, 255 }, { 10, 18, 109, 208, 227 }, { 11, 18, 102, 193, 211 } },
+        { { 0, 10, 128, 255, 255 }, { 0, 10, 128, 255, 255 }, { 10, 18, 109, 208, 227 }, { 11, 18, 102, 193, 211 } } };
+    for (int t = 0; t < CVBS_TONES; t++) {
+        printf("tone %d:", t);
+        for (int i = 0; i < 5; i++) {
+            const int is = level(t, ire[i]), w = want[pal][t][i];
+            printf(" %.0f IRE %d", ire[i], is);
+            CHECK(abs(is - w) <= 4, "%s, tone %d: %.0f IRE comes out as %d, not %d", pal ? "PAL" : "NTSC", t, ire[i], is, w);
+        }
+        puts("");
+    }
+    /* The slider colour: red less blue of one colour, against the one at 100 % */
+    double at[4];
+    for (int i = 0; i < 4; i++) {
+        tone = CVBS_TONE_CUSTOM; colour = 50 * i;
+        run(1.0, 0.7, 0.0, px);
+        long sum = 0;
+        for (int f = 0; f < FIELDS - WARM; f++) for (int y = 100; y < 140; y++) sum += px[f][y][0] - px[f][y][2];
+        at[i] = (double)sum / ((FIELDS - WARM) * 40);
+    }
+    tone = 0; colour = 100;
+    printf("colour 0, 50, 100, 150 %%: red less blue %.1f %.1f %.1f %.1f\n", at[0], at[1], at[2], at[3]);
+    CHECK(fabs(at[2]) > 20 && fabs(at[0]) < 2 && fabs(at[1] / at[2] - 0.5) < 0.06 && fabs(at[3] / at[2] - 1.5) < 0.08, "the colour's strength does not follow its slider");
+}
+
 int main(void) {
     for (pal = 0; pal < 2; pal++) {
         colours();
+        tones();
         const double s2 = stripes(2e6), s3 = stripes(3e6);
         printf("stripes of 2 MHz come out at %.2f, of 3 MHz at %.2f\n", s2, s3);
         CHECK(s2 > 0.8 && s3 > 0.7, "%s: %.2f, %.2f", pal ? "PAL" : "NTSC", s2, s3);

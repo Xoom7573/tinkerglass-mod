@@ -5,6 +5,8 @@
 #include <stdlib.h>
 #include <time.h>
 
+#define SHARPEN_SUM 0x350db267u
+
 static int fails;
 #define CHECK(c, ...) do { if (!(c)) { fails++; printf("FAIL %s: ", #c); printf(__VA_ARGS__); puts(""); } } while (0)
 
@@ -179,10 +181,154 @@ static void pictures(int w, int h_out, uint32_t want_sum) {
     fprintf(stderr, "%dx%d: %.2f ms per field\n", width, height, ((b.tv_sec - a.tv_sec) * 1e3 + (b.tv_nsec - a.tv_nsec) / 1e6) / 50);
 }
 
+static double contrast(const uint8_t *p, double mhz) {
+    const double w = 2 * 3.14159265358979 * mhz * 52.4 / FIELD_W;
+    double a = 0, b = 0;
+    for (int x = 8; x < FIELD_W - 8; x++) { a += (p[x] - 126) * sin(w * x); b += (p[x] - 126) * cos(w * x); }
+    return 2 * hypot(a, b) / (FIELD_W - 16);
+}
+static void stripes(double mhz, double amp) {
+    f.h = 240;
+    for (int l = 0; l < 240; l++) for (int x = 0; x < FIELD_W; x++) f.y[l][x] = (uint8_t)lround(126 + amp * sin(2 * 3.14159265358979 * mhz * 52.4 / FIELD_W * x));
+}
+
+static void sharpening(void) {
+    static field_t was;
+    stripes(3, 40);
+    was = f;
+    field_sharpen(&f, 0, 240, 0, 0);
+    CHECK(!memcmp(&was, &f, sizeof f), "a gain of 0 changes the picture");
+    field_sharpen(&f, 10, 20, 128, 12);
+    CHECK(!memcmp(was.y, f.y, 10 * FIELD_W) && !memcmp(was.y[20], f.y[20], 220 * FIELD_W) && memcmp(was.y[10], f.y[10], FIELD_W), "other lines than asked for");
+    CHECK(!memcmp(was.c, f.c, sizeof f.c), "the colours change");
+
+    static const struct { double mhz; int gain; double from, to; } g[] = { { 0.25, 256, 0.98, 1.05 }, { 1, 128, 1.05, 1.15 }, { 3, 128, 1.45, 1.55 }, { 3, 256, 1.9, 2.05 } };
+    for (unsigned i = 0; i < sizeof g / sizeof *g; i++) {
+        stripes(g[i].mhz, 40);
+        const double before = contrast(f.y[7], g[i].mhz);
+        field_sharpen(&f, 0, 240, g[i].gain, 0);
+        const double is = contrast(f.y[7], g[i].mhz) / before;
+        CHECK(is > g[i].from && is < g[i].to, "%.2f MHz, gain %d: %.2f", g[i].mhz, g[i].gain, is);
+    }
+
+    for (int x = 0; x < FIELD_W; x++) f.y[0][x] = x < 320 ? 120 : 126;         /* 6 up: less than the core */
+    was = f;
+    field_sharpen(&f, 0, 1, 256, 12);
+    CHECK(!memcmp(was.y[0], f.y[0], FIELD_W), "grain is sharpened");
+    for (int x = 0; x < FIELD_W; x++) f.y[0][x] = x & 4 ? 235 : 16;
+    field_sharpen(&f, 0, 1, 1023, 0);
+    int bad = 0;
+    for (int x = 0; x < FIELD_W; x++) bad += f.y[0][x] != (x & 4 ? 235 : 16);
+    CHECK(!bad, "%d pixels outside video range", bad);
+
+    unsigned seed = 1;
+    uint32_t sum = 2166136261u;
+    static const int set[][2] = { { 26, 0 }, { 128, 12 }, { 256, 40 }, { 1023, 0 } };
+    for (unsigned i = 0; i < sizeof set / sizeof *set; i++) {
+        for (int l = 0; l < 240; l++) for (int x = 0; x < FIELD_W; x++) { seed = seed * 1103515245u + 12345u; f.y[l][x] = (uint8_t)(16 + (seed >> 16) % 220); }
+        field_sharpen(&f, 0, 240, set[i][0], set[i][1]);
+        for (int l = 0; l < 240; l++) for (int x = 0; x < FIELD_W; x++) sum = (sum ^ f.y[l][x]) * 16777619u;
+    }
+    CHECK(sum == SHARPEN_SUM, "sharpened noise: checksum %08x, not %08x", sum, SHARPEN_SUM);
+}
+
+/* The flight controller's text is found in every tone, and a camera's white is not taken for it */
+static void text_levels(void) {
+    static const struct { tone_t tone; uint8_t white, black, sky; } at[] = {
+        { { 0 }, 235, 30, 215 }, { { .tone = 1 }, 235, 42, 216 }, { { .tone = 2 }, 194, 45, 178 },
+        { { 3, 4, 80, 0, 0 }, 182, 45, 168 }, { { 3, 20, 50, 100, 0 }, 182, 45, 168 }, { { 3, -20, 60, 0, 0 }, 182, 45, 168 },
+        { { 3, 0, 100, 0, 100 }, 182, 45, 168 }, { { 3, 4, 80, 100, 100 }, 182, 45, 168 } };
+    for (int t = 0; t < (int)(sizeof at / sizeof *at); t++) {
+        f.tone = at[t].tone;
+        for (int pass = 0; pass < 2; pass++) {
+            f.h = 240;
+            for (int l = 0; l < 240; l++) for (int x = 0; x < FIELD_W; x++)
+                f.y[l][x] = l >= 100 && l < 112 && x >= 300 && x < 340 ? (x / 10 & 1 ? (pass ? at[t].sky : at[t].white) : at[t].black) : 100;
+            memset(f.c, 128, sizeof f.c);
+            picture_begin(&s, &f);
+            picture_curve(&s, &f, 0, f.h);
+            picture_across(&s, &f, 0, f.h);
+            int n = 0;
+            for (int b = 0; b < width / OSD_BLOCK; b++) n += s.text[105][b];
+            CHECK(pass ? !n : n > 0, "tone %d, %s: %d blocks of text", t, pass ? "sky" : "text", n);
+        }
+    }
+    f.tone = (tone_t){ 0 };
+}
+
+/* What custom shows a level of the signal as, 16 to 235 */
+static int shown(tone_t t, double ire) {
+    f.h = 240; f.tone = t;
+    memset(f.y, (int)lround(16 + 219 * (ire / 100 + 0.06) / 1.4), sizeof f.y);
+    picture_begin(&s, &f);
+    picture_curve(&s, &f, 0, 8);
+    return f.y[3][300];
+}
+static void sliders(void) {
+    const tone_t dflt = { CVBS_TONE_CUSTOM, 4, 80, 0, 0 }, plain = { CVBS_TONE_CUSTOM, 0, 100, 0, 0 };
+    for (int i = 0; i <= 120; i += 10) {
+        const double soft = 16 + 219 * (i / 100.0 + 0.05) / 1.29, natural = 16 + 219 * fmin(i / 100.0, 1);
+        CHECK(abs(shown(dflt, i) - (int)lround(soft)) <= 7, "the defaults are not close to Soft: %d IRE is %d, not %.0f", i, shown(dflt, i), soft);
+        CHECK(abs(shown(plain, i) - (int)lround(natural)) <= 2, "0 and 100 %% are not Natural: %d IRE is %d, not %.0f", i, shown(plain, i), natural);
+    }
+    tone_t t = dflt;
+#define IS(ire) shown(t, ire)
+#define WAS(ire) shown(dflt, ire)
+    t.brightness = 14;  CHECK(IS(0) - WAS(0) > 18 && IS(60) - WAS(60) > 18, "brightness: %d %d", IS(0) - WAS(0), IS(60) - WAS(60));
+    t = dflt; t.contrast = 100; CHECK(IS(0) == WAS(0) && IS(80) - WAS(80) > 30, "contrast: %d %d", IS(0) - WAS(0), IS(80) - WAS(80));
+    t = dflt; t.shadows = 100;  CHECK(abs(IS(0) - WAS(0)) <= 1 && IS(20) - WAS(20) > 30 && IS(110) - WAS(110) < 5, "shadows: %d %d %d", IS(0) - WAS(0), IS(20) - WAS(20), IS(110) - WAS(110));
+    t = plain; CHECK(IS(105) == 235 && IS(120) == 235, "nothing to protect: %d %d", IS(105), IS(120));
+    t.highlights = 100; CHECK(IS(120) - IS(105) >= 4 && IS(120) < 235 && abs(IS(40) - shown(plain, 40)) <= 1, "highlights: %d %d %d", IS(105), IS(120), IS(40));
+
+    /* No place of any slider turns the picture's order around or leaves video range */
+    int bad = 0, n = 0;
+    for (int b = -20; b <= 20; b += 10) for (int c = 50; c <= 120; c += 10) for (int l = 0; l <= 100; l += 20) for (int h = 0; h <= 100; h += 20, n++) {
+        f.tone = (tone_t){ CVBS_TONE_CUSTOM, b, c, l, h };
+        picture_begin(&s, &f);
+        bad += s.curve[0] < 16 || s.curve[255] > 235 || s.osd_white <= s.osd_black;
+        for (int i = 1; i < 256; i++) bad += s.curve[i] < s.curve[i - 1];
+    }
+    CHECK(!bad, "%d wrong in %d curves", bad, n);
+
+    /* Only the lines asked for, no colours, and nothing in the other tones; every value through the table */
+    static field_t was;
+    for (int l = 0; l < 240; l++) for (int x = 0; x < FIELD_W; x++) f.y[l][x] = (uint8_t)(x + 3 * l);
+    f.tone = (tone_t){ CVBS_TONE_CUSTOM, 6, 90, 60, 50 };
+    was = f;
+    picture_begin(&s, &f);
+    picture_curve(&s, &f, 10, 20);
+    for (int l = 0; l < 240; l++) for (int x = 0; x < FIELD_W; x++) bad += f.y[l][x] != (l >= 10 && l < 20 ? s.curve[was.y[l][x]] : was.y[l][x]);
+    CHECK(!bad && !memcmp(was.c, f.c, sizeof f.c), "%d pixels wrong", bad);
+    for (int k = 0; k < CVBS_TONE_CUSTOM; k++) {
+        f.tone.tone = k;
+        was = f;
+        picture_begin(&s, &f);
+        picture_curve(&s, &f, 0, 240);
+        CHECK(!memcmp(&was, &f, sizeof f), "tone %d goes through the curve", k);
+    }
+    f.tone = (tone_t){ 0 };
+}
+
 int main(void) {
     pictures(PIC_W, PIC_H, 0xfab9dd1du);
     pictures(PIC_WIDE, PIC_H, 0xdc6c90a7u);
     pictures(PIC_2X_W, PIC_2X_H, 0x17661987u);
+
+    /* The sharper filters, switched to while running, and back to the same picture as before */
+    static const struct { int choice; uint32_t sum[3]; } scalers[] = {
+        { 1, { 0x1aac8e4du, 0xe9b84550u, 0xfe6e72ddu } },
+        { 2, { 0xb41c043cu, 0x0be56242u, 0x6d38e897u } },
+        { 0, { 0xfab9dd1du, 0xdc6c90a7u, 0x17661987u } } };
+    for (unsigned i = 0; i < sizeof scalers / sizeof *scalers; i++) {
+        picture_sharpness(&s, scalers[i].choice);
+        CHECK(!s.taps_h, "the rows keep the old filter");
+        pictures(PIC_W, PIC_H, scalers[i].sum[0]);
+        pictures(PIC_WIDE, PIC_H, scalers[i].sum[1]);
+        pictures(PIC_2X_W, PIC_2X_H, scalers[i].sum[2]);
+    }
+    sharpening();
+    text_levels();
+    sliders();
 
     /* Field order */
     parity_t p = { 0 };
